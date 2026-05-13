@@ -1,0 +1,6 @@
+metric,value
+clip_cosine_similarity,0.297739
+rouge1,0.644846
+rouge2,0.344492
+rougeL,0.465480
+bleu4,0.196890

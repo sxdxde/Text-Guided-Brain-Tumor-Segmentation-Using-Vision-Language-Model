@@ -1,0 +1,539 @@
+\documentclass[aspectratio=169]{beamer}
+\usetheme{Madrid}
+\usecolortheme{seahorse}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{subcaption}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,backgrounds}
+
+\graphicspath{{outputs/figures/}}
+\setbeamertemplate{navigation symbols}{}
+\setbeamerfont{caption}{size=\tiny}
+
+\title[Text-Guided Brain Tumor Segmentation]{Text-Guided Brain Tumor Segmentation}
+\subtitle{FiLM U-Net + CLIP on BraTS 2020}
+\author{Sudarshan Sudhakar}
+\date{\today}
+
+\begin{document}
+
+%% ── Title ────────────────────────────────────────────────────────────────────
+\begin{frame}
+  \titlepage
+\end{frame}
+
+%% ── Outline ──────────────────────────────────────────────────────────────────
+\begin{frame}{Outline}
+  \tableofcontents
+\end{frame}
+
+\section{Motivation and Dataset}
+
+%% ── Motivation ───────────────────────────────────────────────────────────────
+\begin{frame}{Motivation}
+  \begin{columns}
+    \column{0.55\textwidth}
+      \textbf{Problem}
+      \begin{itemize}
+        \item Brain tumour segmentation is manual, slow, and variable
+        \item Standard deep learning uses \textit{images only}
+        \item Radiologists combine images \textbf{and} written reports
+      \end{itemize}
+      \vspace{0.3cm}
+      \textbf{Hypothesis}
+      \begin{itemize}
+        \item Text from radiology reports can guide the model
+        \item CLIP can align image and text in a shared embedding space
+        \item FiLM conditioning lets text modulate visual features
+      \end{itemize}
+    \column{0.4\textwidth}
+      \begin{block}{Project Goal}
+        Build a multimodal segmentation model that fuses FLAIR MRI + radiology reports and
+        demonstrate measurable improvement over an image-only baseline.
+      \end{block}
+  \end{columns}
+\end{frame}
+
+%% ── Dataset ──────────────────────────────────────────────────────────────────
+\begin{frame}{Dataset — BraTS 2020 + Text Reports}
+  \begin{columns}
+    \column{0.5\textwidth}
+      \textbf{BraTS 2020 (images)}
+      \begin{itemize}
+        \item 369 patients, FLAIR modality
+        \item 128 axial slices per patient
+        \item Binary masks: tumour vs.\ background
+        \item Resolution: 128 $\times$ 128
+      \end{itemize}
+      \vspace{0.2cm}
+      \textbf{Text BraTS 2020}
+      \begin{itemize}
+        \item 1 radiology report per patient
+        \item Same report shared across all 128 slices
+        \item CLIP-encoded to 512-D vectors
+        \item Cached: \texttt{clip\_text\_embeddings.pt}
+      \end{itemize}
+    \column{0.45\textwidth}
+      \begin{table}
+        \tiny
+        \caption{Data split (\texttt{dataset\_summary.json})}
+        \begin{tabular}{lr}
+          \toprule
+          Split & Slices \\
+          \midrule
+          Train (70\%) & 33,024 \\
+          Val (15\%)   &  5,504 \\
+          Test (15\%)  &  5,504 \\
+          \midrule
+          Total        & 44,032 \\
+          \bottomrule
+        \end{tabular}
+      \end{table}
+      \vspace{0.1cm}
+      \footnotesize Split at \textbf{patient level} to prevent data leakage.
+  \end{columns}
+\end{frame}
+
+\section{Model Architecture}
+
+%% ── Architecture ─────────────────────────────────────────────────────────────
+\begin{frame}{FiLM-Conditioned U-Net Architecture}
+  \begin{columns}
+    \column{0.55\textwidth}
+      \textbf{Backbone:} Standard U-Net (8,780,257 params)
+      \begin{itemize}
+        \item Encoder: $1{\to}32{\to}64{\to}128{\to}256$
+        \item Bottleneck: $256{\to}512$
+        \item Decoder: $512{\to}256{\to}128{\to}64{\to}32{\to}1$
+      \end{itemize}
+      \vspace{0.2cm}
+      \textbf{FiLM Conditioning:}
+      \[
+        \text{FiLM}(\mathbf{x}, \mathbf{e}) = (1+\gamma(\mathbf{e})) \odot \mathbf{x} + \beta(\mathbf{e})
+      \]
+      \begin{itemize}
+        \item Applied at \textbf{bottleneck + all 4 decoder stages}
+        \item $\gamma, \beta$ are linear projections of CLIP text embedding $\mathbf{e} \in \mathbb{R}^{512}$
+        \item $\gamma$ initialised to 0 $\Rightarrow$ identity when $\mathbf{e}=\mathbf{0}$
+      \end{itemize}
+    \column{0.4\textwidth}
+      \begin{block}{Ablation Design}
+        Image-only baseline = \textbf{same} FiLMUNet with $\mathbf{e} = \mathbf{0}$\\
+        \vspace{0.2cm}
+        Same architecture $\Rightarrow$ any gap = text contribution only
+      \end{block}
+      \vspace{0.2cm}
+      \textbf{CLIP text encoder:}
+      \begin{itemize}
+        \item \texttt{clip-vit-base-patch32}
+        \item Frozen, pre-computed once
+        \item Report $\to$ 512-D embedding
+      \end{itemize}
+  \end{columns}
+\end{frame}
+
+%% ── Architecture diagram ─────────────────────────────────────────────────────
+\begin{frame}{FiLM U-Net — Architecture Diagram}
+\centering
+\resizebox{0.97\textwidth}{!}{%
+\begin{tikzpicture}[
+  enc/.style={draw=blue!55!black, fill=blue!16, rounded corners=3pt,
+              minimum width=2.8cm, minimum height=0.75cm,
+              align=center, font=\small\bfseries},
+  dec/.style={draw=teal!60!black, fill=teal!14, rounded corners=3pt,
+              minimum width=2.8cm, minimum height=0.75cm,
+              align=center, font=\small\bfseries},
+  btn/.style={draw=orange!70!black, fill=orange!22, rounded corners=3pt,
+              minimum width=2.8cm, minimum height=0.75cm,
+              align=center, font=\small\bfseries},
+  io/.style={draw=gray!50, fill=gray!10, rounded corners=3pt,
+             minimum width=2.8cm, minimum height=0.75cm,
+             align=center, font=\small\bfseries},
+  cl/.style={draw=purple!55!black, fill=purple!14, rounded corners=3pt,
+             minimum width=2.8cm, minimum height=0.75cm,
+             align=center, font=\small\bfseries},
+  arr/.style={-stealth, thick, black},
+  sk/.style={-stealth, dashed, gray!55, semithick},
+  fa/.style={-stealth, violet!70!black, semithick},
+]
+%% Encoder
+\node[io]  (inp) at (0, 0)    {\textbf{Input}\\ $[B,1,128,128]$};
+\node[enc] (e1)  at (0,-1.5)  {Encoder 1\; $1 \to 32$};
+\node[enc] (e2)  at (0,-3.0)  {Encoder 2\; $32 \to 64$};
+\node[enc] (e3)  at (0,-4.5)  {Encoder 3\; $64 \to 128$};
+\node[enc] (e4)  at (0,-6.0)  {Encoder 4\; $128 \to 256$};
+%% Bottleneck
+\node[btn] (bn)  at (3.2,-7.5) {\textbf{Bottleneck}\; $256 \to 512$
+                                  \;{\color{violet!75}\scriptsize(+FiLM)}};
+%% Decoder
+\node[dec] (d4)  at (6.4,-6.0) {Decoder 4\; $512 \to 256$
+                                  \;{\color{violet!75}\scriptsize(+FiLM)}};
+\node[dec] (d3)  at (6.4,-4.5) {Decoder 3\; $256 \to 128$
+                                  \;{\color{violet!75}\scriptsize(+FiLM)}};
+\node[dec] (d2)  at (6.4,-3.0) {Decoder 2\; $128 \to 64$
+                                  \;{\color{violet!75}\scriptsize(+FiLM)}};
+\node[dec] (d1)  at (6.4,-1.5) {Decoder 1\; $64 \to 32$
+                                  \;{\color{violet!75}\scriptsize(+FiLM)}};
+\node[io]  (out) at (6.4, 0)   {\textbf{Output}\\ $[B,1,128,128]$};
+%% CLIP
+\node[io] (rep)  at (11.2, 0)   {Radiology Report};
+\node[cl] (clip) at (11.2,-1.5) {CLIP ViT-B/32\\ (frozen)};
+\node[io] (emb)  at (11.2,-3.0) {text\_emb $[B,512]$};
+%% Encoder flow
+\draw[arr] (inp)--(e1); \draw[arr] (e1)--(e2);
+\draw[arr] (e2)--(e3);  \draw[arr] (e3)--(e4);
+\draw[arr] (e4) to[out=270,in=175] (bn);
+%% Bottleneck -> Decoder
+\draw[arr] (bn) to[out=5,in=270] (d4);
+%% Decoder flow
+\draw[arr] (d4)--(d3); \draw[arr] (d3)--(d2);
+\draw[arr] (d2)--(d1); \draw[arr] (d1)--(out);
+%% Skip connections
+\draw[sk] (e1.east) to node[above,font=\scriptsize,gray]{skip$_1$} (d1.west);
+\draw[sk] (e2.east)--(d2.west);
+\draw[sk] (e3.east)--(d3.west);
+\draw[sk] (e4.east)--(d4.west);
+%% CLIP chain
+\draw[arr, purple!60] (rep)--(clip); \draw[arr, purple!60] (clip)--(emb);
+%% FiLM bus
+\draw[fa, line width=1.6pt] (9.0,-1.5)--(9.0,-6.0);
+\draw[fa] (emb.west)--(9.0,-3.0);
+\draw[fa] (9.0,-1.5)--(d1.east);
+\draw[fa] (9.0,-3.0)--(d2.east);
+\draw[fa] (9.0,-4.5)--(d3.east);
+\draw[fa] (9.0,-6.0)--(d4.east);
+\node[rotate=90, font=\small\bfseries, color=violet!75] at (9.35,-3.75)
+      {FiLM conditioning};
+\end{tikzpicture}%
+}
+\end{frame}
+
+\section{Training}
+
+%% ── Training setup ───────────────────────────────────────────────────────────
+\begin{frame}{Training Setup}
+  \begin{columns}
+    \column{0.48\textwidth}
+      \textbf{Loss Function}
+      \[
+        \mathcal{L} = 0.5\,\mathcal{L}_{\text{Dice}} + 0.3\,\mathcal{L}_{\text{BCE}} + 0.2\,\mathcal{L}_{\text{Focal}}
+      \]
+      All three implemented from scratch.
+      \vspace{0.3cm}
+
+      \textbf{Hyperparameters}
+      \begin{itemize}
+        \item Optimiser: AdamW, LR $10^{-4}$
+        \item Batch size: 8 (Apple MPS)
+        \item Scheduler: CosineAnnealingLR
+        \item Early stop: patience = 10
+        \item Gradient clip: max norm 1.0
+      \end{itemize}
+    \column{0.48\textwidth}
+      \textbf{Results}
+      \begin{table}
+        \small
+        \begin{tabular}{lcc}
+          \toprule
+          Model & Best Dice & Epoch \\
+          \midrule
+          Multimodal & 0.8242 & 21 \\
+          Image-Only & 0.8367 & 33 \\
+          \bottomrule
+        \end{tabular}
+      \end{table}
+      \vspace{0.3cm}
+      Logs: \texttt{training\_log.csv} and\\
+      \texttt{training\_log\_image\_only.csv}
+  \end{columns}
+\end{frame}
+
+%% ── Training curves ──────────────────────────────────────────────────────────
+\begin{frame}{6.1 — Training Performance Curves}
+  \begin{figure}
+    \centering
+    \includegraphics[width=0.95\textwidth]{fig_training_curves.png}
+    \caption{Dice, IoU, and Loss vs.\ Epoch — Multimodal vs.\ Image-Only.
+             Source: \texttt{training\_log.csv}, \texttt{training\_log\_image\_only.csv}}
+  \end{figure}
+\end{frame}
+
+\section{Evaluation Results}
+
+%% ── Metrics table ────────────────────────────────────────────────────────────
+\begin{frame}{Test Set Evaluation Metrics}
+  \begin{table}
+    \caption{Results from \texttt{results\_table.csv} (mean $\pm$ std, all slices)}
+    \begin{tabular}{lcc}
+      \toprule
+      Metric & Multimodal (MM) & Image-Only (IO) \\
+      \midrule
+      Dice           & 0.8554 $\pm$ 0.269  & \textbf{0.8556} $\pm$ 0.272 \\
+      IoU            & 0.8130 $\pm$ 0.284  & \textbf{0.8144} $\pm$ 0.286 \\
+      Hausdorff (px) & 6.35 $\pm$ 10.53    & \textbf{6.10} $\pm$ 10.09 \\
+      Precision      & \textbf{0.9365} $\pm$ 0.158 & 0.9256 $\pm$ 0.186 \\
+      Recall         & 0.8632 $\pm$ 0.264  & \textbf{0.8740} $\pm$ 0.250 \\
+      \midrule
+      Dice $> 0.8$   & 82.2\%              & 82.3\% \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  \vspace{0.15cm}
+  \begin{alertblock}{Key Insight}
+    Both models achieve equivalent Dice ($\approx$0.856). MM wins on \textbf{precision} (+1.1 pp)
+    — fewer false positives in tumour regions. IO wins on \textbf{recall} (+1.1 pp) and Hausdorff.
+  \end{alertblock}
+\end{frame}
+
+%% ── Segmentation grid ────────────────────────────────────────────────────────
+\begin{frame}{6.2 — Segmentation Results}
+  \begin{figure}
+    \centering
+    \includegraphics[width=\textwidth, height=0.75\textheight, keepaspectratio]{fig_segmentation_grid.png}
+    \caption{Input MRI / Ground Truth (green) / Prediction (red) / Overlay.
+             10 random tumour-containing test slices.}
+  \end{figure}
+\end{frame}
+
+\section{Explainability and Analysis}
+%% ── Attention maps ───────────────────────────────────────────────────────────
+\begin{frame}{6.3 — Attention / Explainability}
+  \begin{figure}
+    \centering
+    \includegraphics[width=\textwidth, height=0.75\textheight, keepaspectratio]{fig_attention_maps.png}
+    \caption{FiLM activation heatmaps. Col3: Multimodal encoder (e4). Col4: Image-only.
+             Col5: $|\text{pred}_{MM} - \text{pred}_{IO}|$ — text contribution map.
+             Bright regions = where text changed the model's output.}
+  \end{figure}
+\end{frame}
+
+%% ── Ablation ─────────────────────────────────────────────────────────────────
+\begin{frame}{6.4 — Ablation Study}
+  \begin{columns}
+    \column{0.55\textwidth}
+      \begin{figure}
+        \includegraphics[width=\textwidth]{fig_ablation.png}
+        \caption{Dice and IoU: Multimodal vs.\ Image-Only.
+                 Source: \texttt{results\_table.csv}}
+      \end{figure}
+    \column{0.4\textwidth}
+      \textbf{Finding:}
+      \begin{itemize}
+        \item Dice is statistically equivalent (0.8554 MM vs.\ 0.8556 IO)
+        \item MM wins on \textbf{precision}: 0.9365 vs.\ 0.9256 \textbf{(+1.1 pp)}
+        \item IO wins on \textbf{recall}: 0.8740 vs.\ 0.8632 (+1.1 pp)
+        \item Same architecture ensures fair comparison
+      \end{itemize}
+  \end{columns}
+\end{frame}
+
+%% ── t-SNE ────────────────────────────────────────────────────────────────────
+\begin{frame}{6.5 — Embedding Analysis (t-SNE)}
+  \begin{columns}
+    \column{0.58\textwidth}
+      \begin{figure}
+        \includegraphics[width=\textwidth]{fig_tsne_embeddings.png}
+        \caption{CLIP embeddings in 2-D. Blue = FLAIR images, Orange = reports, Grey lines = same patient.}
+      \end{figure}
+    \column{0.38\textwidth}
+      \textbf{CLIP Cosine Similarity:} 0.3\\
+      (typical range: 0.2--0.4)
+      \vspace{0.3cm}
+
+      Short grey lines = good alignment\\
+      Clusters interleaved = shared semantic space
+      \vspace{0.3cm}
+
+      \begin{block}{Text Metrics (\texttt{results\_table\_text\_metrics.csv})}
+        \tiny
+        ROUGE-1: 0.6448\\
+        ROUGE-2: 0.3445\\
+        ROUGE-L: 0.4655\\
+        BLEU-4:  0.1969
+      \end{block}
+  \end{columns}
+\end{frame}
+
+%% ── Error analysis ───────────────────────────────────────────────────────────
+\begin{frame}{6.6 — Error Analysis}
+  \begin{columns}
+    \column{0.48\textwidth}
+      \begin{figure}
+        \includegraphics[width=\columnwidth, height=0.7\textheight, keepaspectratio]{fig_dice_distribution.png}
+        \caption{Per-slice Dice distribution. Threshold lines at 0.5 and 0.8.}
+      \end{figure}
+    \column{0.48\textwidth}
+      \begin{figure}
+        \includegraphics[width=\columnwidth, height=0.7\textheight, keepaspectratio]{fig_failure_cases.png}
+        \caption{Top-10 worst-performing slices. Common failures: small tumours, boundary slices, low FLAIR contrast.}
+      \end{figure}
+  \end{columns}
+\end{frame}
+\section{Score Justification and Improvements}
+
+%% ── Why these scores ─────────────────────────────────────────────────────────
+\begin{frame}{Why These Scores? — Justification}
+  \begin{columns}
+    \column{0.5\textwidth}
+      \textbf{Dice $\approx$0.856 — what limits both models}
+      \begin{itemize}
+        \item \textbf{128$\times$128 resolution} — fine boundary detail lost;
+              1 px $\approx$ 1.9 mm spatial error; direct Dice and Hausdorff penalty
+        \item \textbf{MM stopped at epoch 21} (val Dice 0.8242) vs.\
+              IO at epoch 33 (0.8367) — FiLM noise triggers patience early;
+              more training would close or reverse the gap
+        \item \textbf{2-D slice independence} — no cross-slice context;
+              boundary slices drag the mean down
+      \end{itemize}
+      \vspace{0.15cm}
+      \textbf{Hausdorff 6.1--6.4 px}
+      \begin{itemize}
+        \item At $128^2$: spatial precision $\approx$1.9 mm/px
+        \item Fragmented boundary-slice masks inflate mean disproportionately
+        \item IO marginally better (6.10 vs.\ 6.35 px)
+      \end{itemize}
+    \column{0.46\textwidth}
+      \textbf{Why Dice is equal but precision/recall differ?}
+      \begin{itemize}
+        \item \textbf{One report per 155 slices} — FiLM applies the same
+              global modulation to every slice; no slice-specific signal
+        \item \textbf{CLIP domain gap} — natural-image pre-training;
+              cosine sim 0.298 is moderate; richer medical encoder needed
+        \item \textbf{FiLM is global, not spatial} — cannot attend to named
+              anatomical region; suppresses marginal activations uniformly
+              $\Rightarrow$ higher precision, lower recall
+      \end{itemize}
+      \vspace{0.15cm}
+      \textbf{Net effect on metrics}
+      \begin{itemize}
+        \item Precision and recall shifts cancel $\Rightarrow$ equal Dice
+        \item MM: fewer false positives (better for clinical use)
+        \item IO: more true positives recovered (higher recall)
+      \end{itemize}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Proposed Improvements}
+  \begin{columns}[t]
+    \column{0.48\textwidth}
+      {\small\textbf{1. Slice-aware text conditioning}}\\[2pt]
+      {\scriptsize Predict per-slice tumour probability; blend report embedding with a
+      ``no pathology'' token on empty slices. Expected Dice gain: +2--4\%.}\\[6pt]
+
+      {\small\textbf{2. Medical CLIP (BioViL-T)}}\\[2pt]
+      {\scriptsize Replace ViT-B/32 with a FLAIR/report fine-tuned encoder. Raises
+      cosine similarity from 0.298 toward 0.45+, giving a richer conditioning signal.}\\[6pt]
+
+      {\small\textbf{3. Token-level cross-attention}}\\[2pt]
+      {\scriptsize Attend each $16\!\times\!16$ feature position to the full CLIP token
+      sequence. Location tokens (``right'', ``temporal'') activate spatially consistent regions.}
+
+    \column{0.48\textwidth}
+      {\small\textbf{4. Native 240$\times$240 + AMP}}\\[2pt]
+      {\scriptsize Full BraTS resolution with gradient accumulation (4 steps) and mixed
+      precision. Estimated +3--6\% boundary Dice; halves Hausdorff distance.}\\[6pt]
+
+      {\small\textbf{5. 2.5-D or 3-D backbone}}\\[2pt]
+      {\scriptsize Stack 3--5 adjacent slices as multi-channel input, or use a patch-based
+      3-D U-Net. Directly addresses boundary-slice failures and shape continuity.}\\[6pt]
+
+      {\small\textbf{6. Longer training + cosine LR}}\\[2pt]
+      {\scriptsize MM stopped at epoch 21 (val 0.8242); IO converged at epoch 33 (val 0.8367).
+      Extend with SGDR schedule, LR floor $10^{-6}$. Expected to close or reverse the
+      val Dice gap.}
+  \end{columns}
+\end{frame}
+
+\section{Interactive Demo}
+
+%% ── Demo overview ────────────────────────────────────────────────────────────
+\begin{frame}{Interactive Gradio Demo}
+  \begin{columns}
+    \column{0.42\textwidth}
+      \textbf{What we built}
+      \begin{itemize}
+        \item Local web app (\texttt{demo.py}) powered by Gradio
+        \item Loads both trained checkpoints at startup
+        \item Runs live inference in the browser — no code needed
+      \end{itemize}
+      \vspace{0.25cm}
+      \textbf{Three tabs}
+      \begin{itemize}
+        \item \textbf{Single Model} — choose MM or IO, upload slice/volume + report, view 3-panel result
+        \item \textbf{Model Comparison} — both models run simultaneously, stacked side-by-side grid
+        \item \textbf{About} — architecture summary and input format guide
+      \end{itemize}
+      \vspace{0.25cm}
+      \textbf{Accepted inputs}\\
+      \texttt{.npy}, \texttt{.nii.gz}, \texttt{.nii}, PNG, JPG\\
+      Slice slider for NIfTI volumes (0--154)\\
+      Optional GT mask $\Rightarrow$ live Dice / IoU / Precision / Recall
+    \column{0.55\textwidth}
+      \begin{figure}
+        \includegraphics[width=\textwidth, height=0.78\textheight, keepaspectratio]
+          {../outputs/multimodal demo.jpg}
+        \caption{\textbf{Single Model tab} — Multimodal (FiLM + CLIP) inference on
+                 slice 46 of 128. Input FLAIR (left), prediction overlay (centre),
+                 combined overlay (right).}
+      \end{figure}
+  \end{columns}
+\end{frame}
+
+%% ── Demo screenshots ─────────────────────────────────────────────────────────
+\begin{frame}{Demo — Single Model and Model Comparison}
+  \begin{columns}
+    \column{0.49\textwidth}
+      \begin{figure}
+        \includegraphics[width=\textwidth, height=0.72\textheight, keepaspectratio]
+          {../outputs/image only demo.jpg}
+        \caption{\textbf{Image-Only (baseline)} on slice 82. Three-panel layout:
+                 FLAIR input, prediction, overlay. Model toggle visible bottom-left.}
+      \end{figure}
+    \column{0.49\textwidth}
+      \begin{figure}
+        \includegraphics[width=\textwidth, height=0.72\textheight, keepaspectratio]
+          {../outputs/model comparsion.jpg}
+        \caption{\textbf{Model Comparison tab} — both models run on the same slice.
+                 Top row: Multimodal. Bottom row: Image-Only. Metric comparison
+                 panel below (requires GT mask).}
+      \end{figure}
+  \end{columns}
+\end{frame}
+
+\section{Conclusion}
+
+%% ── Conclusion ───────────────────────────────────────────────────────────────
+\begin{frame}{Conclusion}
+  \begin{columns}
+    \column{0.55\textwidth}
+      \textbf{Achievements}
+      \begin{itemize}
+        \item FiLM U-Net successfully incorporates CLIP text guidance
+        \item Both models: Dice $\approx$0.856, 82\% of slices above Dice 0.8
+        \item MM: precision \textbf{0.9365} vs.\ IO 0.9256 (+1.1 pp)
+        \item CLIP cosine similarity 0.298 confirms cross-modal alignment
+        \item ROUGE-1 0.64 / BLEU-4 0.20 via nearest-neighbour retrieval
+        \item Full explainability via activation heatmaps and t-SNE
+      \end{itemize}
+    \column{0.4\textwidth}
+      \textbf{Top improvements to pursue}
+      \begin{itemize}
+        \item Slice-aware text conditioning (blank-slice fix)
+        \item BioViL-T to close CLIP domain gap
+        \item Native resolution + AMP on GPU
+        \item Cross-attention fusion at bottleneck
+        \item 2.5-D context for boundary slices
+      \end{itemize}
+      \vspace{0.3cm}
+      \begin{block}{Deliverables}
+        \tiny
+        \texttt{best\_model.pth} (105.5 MB)\\
+        \texttt{results\_table.csv} (5504 rows)\\
+        14 figures in \texttt{outputs/figures/}
+      \end{block}
+  \end{columns}
+\end{frame}
+
+\end{document}

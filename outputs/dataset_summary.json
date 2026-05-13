@@ -1,0 +1,34 @@
+{
+  "total_images": 344,
+  "train_images": 258,
+  "val_images": 86,
+  "text_patient_count": 369,
+  "matched_image_text_pairs": 343,
+  "slices_per_volume": 128,
+  "images_without_text": [
+    0
+  ],
+  "text_without_images": [
+    4,
+    27,
+    35,
+    43,
+    60,
+    62,
+    78,
+    81,
+    85,
+    98,
+    107,
+    109,
+    121,
+    138,
+    141,
+    176,
+    203,
+    216,
+    232,
+    267
+  ],
+  "images_without_masks": []
+}
